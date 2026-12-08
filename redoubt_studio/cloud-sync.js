@@ -55,13 +55,13 @@ async function chooseInitial(remote){if(!remote){version=0;pending=true;setStatu
 const local=snapshot(),same=JSON.stringify(local)===JSON.stringify(remote.data);
 if(same){version=remote.version;pending=false;setStatus('Cloud synced','ok');return}
 // Never silently replace existing browser data or cloud data on first connection.
-const useCloud=confirm('Cloud data already exists and differs from this browser.\n\nOK = Load cloud data into this browser.\nCancel = Keep browser data and review before replacing cloud data.\n\nExport a JSON backup first if you are unsure.');
+const useCloud=await studioDialog('Cloud data already exists and differs from this browser.\n\nOK = Load cloud data into this browser.\nCancel = Keep browser data and review before replacing cloud data.\n\nExport a JSON backup first if you are unsure.','','confirm');
 if(useCloud){replace(remote.data);version=remote.version;pending=false;setStatus('Loaded from cloud','ok')}
 else{version=remote.version;pending=false;setStatus('Cloud differs — browser kept; Sync now to choose overwrite','bad')}
 }
 async function sync(){if(!user||paused||initializing)return;if(busy){pending=true;return}busy=true;clearTimeout(timer);try{
 const remote=await readRemote();if(version===null){await chooseInitial(remote);return}
-if(remote&&remote.version!==version){const overwrite=confirm('Cloud data changed since this browser last synced.\n\nOK = Replace cloud data with this browser\'s shows.\nCancel = Load cloud data into this browser.\n\nExport a JSON backup before overwriting if unsure.');if(!overwrite){replace(remote.data);version=remote.version;pending=false;setStatus('Loaded latest cloud data','ok');return}version=remote.version}
+if(remote&&remote.version!==version){const overwrite=await studioDialog('Cloud data changed since this browser last synced.\n\nOK = Replace cloud data with this browser\'s shows.\nCancel = Load cloud data into this browser.\n\nExport a JSON backup before overwriting if unsure.','','confirm');if(!overwrite){replace(remote.data);version=remote.version;pending=false;setStatus('Loaded latest cloud data','ok');return}version=remote.version}
 if(!pending){pending=true;/* Explicit Sync now should upload browser state after a declined first-login merge. */}
 const data=snapshot(),base=version;
 setStatus('Syncing to cloud…','busy');pending=false;
