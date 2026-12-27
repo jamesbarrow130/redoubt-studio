@@ -94,23 +94,180 @@ $('copyShowLinks').onclick=()=>{const lines=show().clips.filter(c=>/^https?:\/\/
 let editingYoutube=null;
 const timeToSeconds=value=>{const v=String(value).trim();if(!/^\d+(?::[0-5]\d){0,2}(?:\.\d+)?$/.test(v))return NaN;return v.split(':').reduce((acc,n)=>acc*60+Number(n),0)};
 const secondsToTime=n=>{n=Math.max(0,Math.round((n||0)*1000)/1000);const sec=(n%60).toFixed(3).replace(/\.?0+$/,'');return (Math.floor(n/3600)?Math.floor(n/3600)+':'+String(Math.floor(n%3600/60)).padStart(2,'0'):Math.floor(n/60))+':'+(Number(sec)<10?'0':'')+(sec||'0')};
-function openYoutubeEditor(c){editingYoutube=c;const d=$('youtubeDialog');$('ytClipTitle').value=c.title;$('ytSource').textContent=c.url;$('ytSegments').innerHTML='';for(const seg of c.segments||[])appendYoutubeSegment(seg);$('ytAutoAdvance').checked=c.autoAdvance!==false;d.showModal()}
+function openYoutubeEditor(c){editingYoutube=c;const d=$('youtubeDialog');$('ytClipTitle').value=c.title;$('ytSource').textContent=c.url;$('ytSegments').innerHTML='';for(const seg of c.segments||[])appendYoutubeSegment(seg);$('ytAutoAdvance').checked=c.autoAdvance!==false;d.showModal();startEditorPreview()}
 function appendYoutubeSegment(seg={start:0,end:null}){const row=document.createElement('div');row.className='ytSegment';row.innerHTML=`<div class="segmentHeader"><span class="ytDrag" draggable="true" title="Drag to reorder">⋮⋮</span><strong class="segmentNumber">Segment</strong><button type="button" class="ytRemove" title="Remove segment">×</button></div><div class="segmentTimes"><div><label>Start<input class="ytStart" aria-label="Segment start" value="${escapeHtml(secondsToTime(seg.start))}"></label><button type="button" class="ytCaptureStart">Set Start</button></div><div><label>End (optional)<input class="ytEnd" placeholder="Optional" aria-label="Segment end" value="${escapeHtml(seg.end==null?'':secondsToTime(seg.end))}"></label><button type="button" class="ytCaptureEnd">Set End</button></div></div><div class="segmentPreviews"><button type="button" data-preview="start">Preview Start</button><button type="button" data-preview="end">Preview End</button><button type="button" data-preview="segment">Preview Segment</button></div><label class="segmentNoteLabel">Private segment annotations<textarea class="segmentNote" placeholder="Discussion points and observations…" spellcheck="true">${escapeHtml(seg.note||'')}</textarea></label>`;$('ytSegments').append(row);resizeNote(row.querySelector('textarea'));updateSegmentCards()}
 function resizeNote(el){el.style.height='auto';el.style.height=Math.max(80,el.scrollHeight+3)+'px'}
-function updateSegmentCards(){[...$('ytSegments').children].forEach((r,i)=>{r.querySelector('.segmentNumber').textContent='Segment '+(i+1);r.querySelector('[data-preview=end]').disabled=!r.querySelector('.ytEnd').value.trim()})}
+function updateSegmentCards(){
+  const ready=editorControlsReady(),rows=[...$('ytSegments').children];
+  $('ytPreviewSegment').disabled=!ready||!rows.length;
+  rows.forEach((r,i)=>{
+    r.querySelector('.segmentNumber').textContent='Segment '+(i+1);
+    r.querySelectorAll('.ytCaptureStart,.ytCaptureEnd,[data-preview]').forEach(b=>b.disabled=!ready||(b.dataset.preview==='end'&&!r.querySelector('.ytEnd').value.trim()));
+  });
+}
 $('ytSegments').addEventListener('input',e=>{if(e.target.matches('textarea'))resizeNote(e.target);updateSegmentCards()});new MutationObserver(updateSegmentCards).observe($('ytSegments'),{childList:true});
 $('ytAddSegment').onclick=()=>appendYoutubeSegment();
-$('ytSegments').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const row=b.closest('.ytSegment');if(b.classList.contains('ytRemove'))row.remove();else if(b.classList.contains('ytCaptureStart')||b.classList.contains('ytCaptureEnd')){const t=window.ytEditorPlayer?.getCurrentTime?.();if(!Number.isFinite(t)){studioNotice('Preview player is not ready yet. You can enter a timestamp manually.');return}row.querySelector(b.classList.contains('ytCaptureStart')?'.ytStart':'.ytEnd').value=secondsToTime(t);updateSegmentCards()}};
+$('ytSegments').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const row=b.closest('.ytSegment');if(b.classList.contains('ytRemove'))row.remove();else if(b.classList.contains('ytCaptureStart')||b.classList.contains('ytCaptureEnd')){const t=editorControlsReady()?ytEditorSession.player.getCurrentTime?.():NaN;if(!Number.isFinite(t)){editorStatus('Preview player is not ready yet. You can enter a timestamp manually.',true);return}row.querySelector(b.classList.contains('ytCaptureStart')?'.ytStart':'.ytEnd').value=secondsToTime(t);updateSegmentCards()}};
 let ytDragged=null;$('ytSegments').addEventListener('dragstart',e=>{ytDragged=e.target.closest('.ytSegment');if(ytDragged)e.dataTransfer.effectAllowed='move'});$('ytSegments').addEventListener('dragover',e=>{if(e.target.closest('.ytSegment'))e.preventDefault()});$('ytSegments').addEventListener('drop',e=>{e.preventDefault();const target=e.target.closest('.ytSegment');if(target&&ytDragged&&target!==ytDragged){const r=target.getBoundingClientRect();target.parentNode.insertBefore(ytDragged,e.clientY<r.top+r.height/2?target:target.nextSibling)}ytDragged=null});
 $('ytSave').onclick=async ()=>{if(!editingYoutube)return;const segments=[];for(const row of $('ytSegments').children){const start=timeToSeconds(row.querySelector('.ytStart').value),end=optionalEnd(row);if(!Number.isFinite(start)||(end!==null&&(!Number.isFinite(end)||end<=start))){studioNotice('Each segment needs a valid start and a later end (MM:SS or HH:MM:SS).');return}segments.push({start,end,note:row.querySelector('.segmentNote').value})}editingYoutube.title=$('ytClipTitle').value.trim()||editingYoutube.title;editingYoutube.segments=segments;editingYoutube.autoAdvance=$('ytAutoAdvance').checked;$('youtubeDialog').close();render()};
 $('ytCancel').onclick=()=>$('youtubeDialog').close();
-// Preview uses the YouTube iframe API, which also supplies Set start / Set end.
-window.onYouTubeIframeAPIReady=()=>{window.ytApiReady=true};
-function setupYtEditorPreview(){if(!editingYoutube||!window.YT?.Player)return;const id=youtubeId(editingYoutube.url);if(!id)return;try{window.ytEditorPlayer?.destroy?.()}catch{}$('ytPreviewHolder').innerHTML='<div id="ytPreview"></div>';window.ytEditorPlayer=new YT.Player('ytPreview',{videoId:id,playerVars:{playsinline:1,rel:0,origin:location.origin},events:{onReady:()=>{}}})}
-$('youtubeDialog').addEventListener('close',()=>{try{window.ytEditorPlayer?.destroy?.()}catch{}window.ytEditorPlayer=null});
-$('youtubeDialog').addEventListener('close',()=>{$('ytPreviewHolder').innerHTML='<div id="ytPreview"></div>'});
-$('youtubeDialog').addEventListener('click',e=>{const mode=e.target.dataset.preview;if(!mode&&e.target.id!=='ytPreviewSegment')return;const rows=mode?[e.target.closest('.ytSegment')]:[...$('ytSegments').children];const segments=rows.map(row=>({start:timeToSeconds(row.querySelector('.ytStart').value),end:optionalEnd(row)}));if(!segments.length||segments.some(x=>!Number.isFinite(x.start)||(x.end!==null&&(!Number.isFinite(x.end)||x.end<=x.start)))){studioNotice('Enter valid timestamps first.');return}if(mode==='end'&&segments[0].end===null){studioNotice('No end timestamp set');return}const player=window.ytEditorPlayer;if(!player?.seekTo){studioNotice('Preview not ready');return}clearInterval(window.ytEditorPreviewTimer);let i=0;player.seekTo(mode==='end'?Math.max(segments[0].start,segments[0].end-5):segments[0].start,true);player.playVideo();if(mode==='start')return;window.ytEditorPreviewTimer=setInterval(()=>{if(player.getPlayerState?.()!==1||segments[i].end===null||player.getCurrentTime()<segments[i].end)return;if(++i<segments.length){player.seekTo(segments[i].start,true)}else{player.pauseVideo();clearInterval(window.ytEditorPreviewTimer)}},50)});$('youtubeDialog').addEventListener('close',()=>clearInterval(window.ytEditorPreviewTimer));
-const oldYoutubeEditor=openYoutubeEditor;openYoutubeEditor=function(c){oldYoutubeEditor(c);$('ytPreviewHolder').innerHTML='<div id="ytPreview"></div>';if(window.YT?.Player)setupYtEditorPreview();else{const timer=setInterval(()=>{if(!$('youtubeDialog').open){clearInterval(timer);return}if(window.YT?.Player){clearInterval(timer);setupYtEditorPreview()}},200)}};
+// The editor has its own player/session. Never send preview commands to Live Stage.
+let ytEditorSession=null, ytApiScript=null;
+const ytApiAvailable=()=>typeof window.YT?.Player==='function'&&window.YT.loaded!==0;
+function requestYtApi(retry=false){
+  if(ytApiAvailable())return;
+  if(ytApiScript&&!retry)return;
+  if(ytApiScript)ytApiScript.remove();
+  ytApiScript=document.createElement('script');
+  ytApiScript.src='https://www.youtube.com/iframe_api';
+  ytApiScript.async=true;
+  const script=ytApiScript;
+  script.onerror=()=>{
+    if(ytApiScript!==script)return;
+    script.remove();ytApiScript=null;
+    const session=ytEditorSession;
+    if(session&&!session.player)editorFailure(session,'YouTube controls could not load. Try Reload Preview or check your browser’s content-blocking settings.');
+  };
+  document.head.append(ytApiScript);
+}
+function editorSessionActive(s){return ytEditorSession===s&&$('youtubeDialog').open}
+function editorStatus(text,error=false){$('ytPreviewStatus').textContent=text;$('ytPreviewStatus').classList.toggle('error',error)}
+function editorControlsReady(){return !!(ytEditorSession?.ready&&editorSessionActive(ytEditorSession))}
+function stopEditorSequence(s){if(!s)return;clearInterval(s.playTimer);s.playTimer=null;s.sequence=null}
+function clearEditorSession(){
+  const s=ytEditorSession;ytEditorSession=null;
+  if(s){
+    clearInterval(s.apiTimer);clearTimeout(s.readyTimer);stopEditorSequence(s);
+    try{s.player?.destroy()}catch{}
+  }
+  $('ytPreviewHolder').replaceChildren();
+  updateSegmentCards();
+}
+function editorFailure(s,message){
+  if(!editorSessionActive(s))return;
+  clearInterval(s.apiTimer);clearTimeout(s.readyTimer);stopEditorSequence(s);
+  s.ready=false;updateSegmentCards();
+  editorStatus(message,true);
+}
+function startEditorPreview(retry=false){
+  clearEditorSession();
+  if(!editingYoutube||!$('youtubeDialog').open)return;
+  const id=youtubeId(editingYoutube.url);
+  if(!/^[\w-]{11}$/.test(id||'')){
+    $('ytOpenOriginal').hidden=true;
+    editorStatus('This link does not contain a supported YouTube video ID.',true);return;
+  }
+  const s={ready:false,player:null,apiTimer:null,readyTimer:null,playTimer:null,sequence:null};
+  ytEditorSession=s;
+  $('ytOpenOriginal').href='https://www.youtube.com/watch?v='+encodeURIComponent(id);
+  $('ytOpenOriginal').hidden=false;
+  editorStatus('Loading video preview…');
+  // Use the same privacy-enhanced embed as the normal Control Room preview.
+  // A real iframe remains usable even if the separate API script is blocked.
+  const frame=document.createElement('iframe');
+  const url=new URL('https://www.youtube-nocookie.com/embed/'+encodeURIComponent(id));
+  url.searchParams.set('enablejsapi','1');
+  url.searchParams.set('playsinline','1');
+  url.searchParams.set('rel','0');
+  if(/^https?:$/.test(location.protocol))url.searchParams.set('origin',location.origin);
+  frame.id='ytPreview';frame.title='Private YouTube video preview';
+  frame.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+  frame.allowFullscreen=true;frame.referrerPolicy='strict-origin-when-cross-origin';
+  frame.src=url.href;
+  $('ytPreviewHolder').append(frame);
+  requestYtApi(retry&&!ytApiAvailable());
+  const connect=()=>{
+    if(!editorSessionActive(s)||s.player||!ytApiAvailable())return;
+    clearInterval(s.apiTimer);
+    try{
+      s.player=new YT.Player(frame,{
+        events:{
+          onReady:e=>{
+            if(!editorSessionActive(s))return;
+            clearTimeout(s.readyTimer);
+            s.player=e.target;s.ready=true;updateSegmentCards();
+            editorStatus('Preview ready · Use the player or the segment controls.');
+          },
+          onError:e=>{
+            const messages={2:'Invalid YouTube video link.',5:'YouTube could not play this video.',100:'This video is unavailable or private.',101:'The video owner does not allow embedding.',150:'The video owner does not allow embedding.',153:'YouTube could not identify this website. Check browser privacy settings and reload.'};
+            editorFailure(s,(messages[e.data]||'YouTube returned a playback error.')+' (Error '+e.data+')');
+          },
+          onAutoplayBlocked:()=>{
+            if(editorSessionActive(s)&&s.ready)editorStatus('Click Play inside the video to start the preview.');
+          },
+          onStateChange:e=>{
+            if(!editorSessionActive(s)||!s.ready)return;
+            if(e.data===0&&s.sequence?.started)advanceEditorSequence(s);
+          }
+        }
+      });
+    }catch{editorFailure(s,'The video is embedded, but its timestamp controls could not connect. Try Reload Preview.')}
+  };
+  s.apiTimer=setInterval(connect,100);
+  s.readyTimer=setTimeout(()=>{
+    if(!s.ready)editorFailure(s,'Preview controls timed out. Try Reload Preview, check content blocking, or open the original video.');
+  },15000);
+  connect();
+}
+function advanceEditorSequence(s){
+  const q=s.sequence;
+  if(!q||!editorSessionActive(s))return;
+  if(++q.index>=q.segments.length){
+    try{s.player.pauseVideo()}catch{}
+    stopEditorSequence(s);editorStatus('Preview complete.');return;
+  }
+  seekEditorSegment(s,q.segments[q.index].start);
+}
+function seekEditorSegment(s,start){
+  const q=s.sequence;
+  if(q){q.started=false;q.seekAt=Date.now();q.target=start}
+  try{s.player.seekTo(start,true);s.player.playVideo()}catch{editorFailure(s,'The preview could not seek. Try Reload Preview.')}
+}
+function previewEditorSegments(mode,segments){
+  const s=ytEditorSession;
+  if(!editorControlsReady()){editorStatus('Wait for the preview to connect, or use Reload Preview.',true);return}
+  stopEditorSequence(s);
+  const first=segments[0];
+  if(mode==='start'){
+    editorStatus('Previewing start.');seekEditorSegment(s,first.start);return;
+  }
+  s.sequence={segments,index:0,started:false,seekAt:0,target:0};
+  editorStatus(mode==='all'?'Previewing all segments.':mode==='end'?'Previewing end.':'Previewing segment.');
+  seekEditorSegment(s,mode==='end'?Math.max(first.start,first.end-5):first.start);
+  if(!s.sequence)return;
+  s.playTimer=setInterval(()=>{
+    if(!editorSessionActive(s)||!s.sequence){stopEditorSequence(s);return}
+    const q=s.sequence,seg=q.segments[q.index];
+    const t=s.player.getCurrentTime?.(),state=s.player.getPlayerState?.();
+    if(!Number.isFinite(t))return;
+    // Wait until the seek lands rather than immediately using the prior segment's timestamp.
+    if(!q.started){
+      if(state===1&&Math.abs(t-q.target)<=2)q.started=true;
+      else if(Date.now()-q.seekAt>10000&&state===1){
+        try{s.player.pauseVideo()}catch{}
+        stopEditorSequence(s);editorStatus('Could not confirm the requested timestamp. Try the preview again.',true);
+      }
+      return;
+    }
+    if(state===0||(state===1&&seg.end!==null&&t>=seg.end))advanceEditorSequence(s);
+  },50);
+}
+$('ytReloadPreview').onclick=()=>startEditorPreview(true);
+$('youtubeDialog').addEventListener('close',()=>{if(!$('youtubeDialog').open){clearEditorSession();editingYoutube=null}});
+$('youtubeDialog').addEventListener('click',e=>{
+  const b=e.target.closest('button'),mode=b?.dataset.preview||(b?.id==='ytPreviewSegment'?'all':null);
+  if(!mode||b.disabled)return;
+  const rows=mode==='all'?[...$('ytSegments').children]:[b.closest('.ytSegment')];
+  const segments=rows.map(row=>({start:timeToSeconds(row.querySelector('.ytStart').value),end:optionalEnd(row)}));
+  if(!segments.length||segments.some(x=>!Number.isFinite(x.start)||(mode!=='start'&&x.end!==null&&(!Number.isFinite(x.end)||x.end<=x.start)))){
+    editorStatus('Enter valid timestamps first.',true);return;
+  }
+  if(mode==='end'&&segments[0].end===null){editorStatus('No end timestamp set.',true);return}
+  previewEditorSegments(mode,segments);
+});
+// Load without blocking the rest of the Control Room, including annotation previews.
+requestYtApi();
+
 
 // Enable spelling suggestions in editable names, notes and text fields.
 document.querySelectorAll('input:not([type=url]):not([type=date]):not([type=number]):not([type=color]):not([type=file]):not([type=password]),textarea,[contenteditable=true]').forEach(el=>{el.spellcheck=true});
